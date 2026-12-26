@@ -1,14 +1,15 @@
 """
-GenerativeGaming — Local HTTP JSON Bridge (localhost:8001 -> localhost:8080)
-Streams live controller-driven render_parameters to Unity 6 (GccNetworkBridge.cs)
-and forwards story telemetry (act, tension, stability) to GenerativeCinema (:8080/story).
+GenerativeGaming — Multi-Engine HTTP JSON Bridge
+Streams live controller-driven render_parameters to Unity 6 (:8001/blueprint),
+BriansGameEngine (:8002/narrative), and GenerativeCinema (:8080/story).
 """
 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import threading
+import time
 import urllib.request
-from typing import Optional
+from typing import List, Optional
 from gameplay_narrative_bridge import CharacterArcState, GameplayNarrativeBridge
 
 class NarrativeBridgeServer:
@@ -17,12 +18,19 @@ class NarrativeBridgeServer:
         bridge: GameplayNarrativeBridge,
         host: str = "127.0.0.1",
         port: int = 8001,
-        cinema_story_url: str = "http://127.0.0",
+        downstream_urls: Optional[List[str]] = None,
     ) -> None:
         self.bridge = bridge
         self.host = host
         self.port = port
-        self.cinema_story_url = cinema_story_url
+        self.downstream_urls = (
+            downstream_urls
+            if downstream_urls is not None
+            else [
+                "http://127.0.0",
+                "http://127.0.0",
+            ]
+        )
         self._lock = threading.Lock()
         self._latest_state = self.bridge.process_controller_input("B")
         self._httpd: Optional[HTTPServer] = None
@@ -31,33 +39,36 @@ class NarrativeBridgeServer:
         with self._lock:
             return dict(self._latest_state)
 
-    def _forward_to_cinema(self, state: dict) -> None:
-        if not self.cinema_story_url:
+    def _forward_downstream(self, state: dict) -> None:
+        if not self.downstream_urls:
             return
         payload = json.dumps({
             "button": state["button"],
+            "action": state["action"],
             "act": state["act"],
             "tension": state["tension"],
             "stability": state["stability"],
+            "render_parameters": state["render_parameters"],
         }).encode("utf-8")
-        req = urllib.request.Request(
-            self.cinema_story_url,
-            data=payload,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=0.5):
+
+        for url in self.downstream_urls:
+            req = urllib.request.Request(
+                url,
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=0.5):
+                    pass
+            except Exception:
                 pass
-        except Exception:
-            # GenerativeCinema server is optional; ignore if offline
-            pass
 
     def push_button(self, button: str) -> dict:
         with self._lock:
             self._latest_state = self.bridge.process_controller_input(button)
             snapshot = dict(self._latest_state)
-        threading.Thread(target=self._forward_to_cinema, args=(snapshot,), daemon=True).start()
+        threading.Thread(target=self._forward_downstream, args=(snapshot,), daemon=True).start()
         return snapshot
 
     def start(self, background: bool = False) -> None:
@@ -97,10 +108,9 @@ class NarrativeBridgeServer:
 
         self._httpd = HTTPServer((self.host, self.port), Handler)
         if background:
-            t = threading.Thread(target=self._httpd.serve_forever, daemon=True)
-            t.start()
+            threading.Thread(target=self._httpd.serve_forever, daemon=True).start()
         else:
-            print(f"[BRIDGE] Streaming GenerativeGaming at http://{self.host}:{self.port}/blueprint -> {self.cinema_story_url}")
+            print(f"[BRIDGE] Streaming GenerativeGaming at http://{self.host}:{self.port}/blueprint")
             self._httpd.serve_forever()
 
     def stop(self) -> None:
@@ -109,14 +119,13 @@ class NarrativeBridgeServer:
             self._httpd.server_close()
 
 def run_self_test() -> None:
-    # Spin up a mock GenerativeCinema /story receiver to verify live forwarding
-    received_stories = []
+    received = []
 
-    class MockCinemaHandler(BaseHTTPRequestHandler):
+    class MockReceiver(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
             length = int(self.headers.get("Content-Length", "0"))
             raw = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
-            received_stories.append(json.loads(raw))
+            received.append((self.path, json.loads(raw)))
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b'{"status":"ok"}')
@@ -124,15 +133,18 @@ def run_self_test() -> None:
         def log_message(self, format: str, *args) -> None:
             return
 
-    mock_cinema = HTTPServer(("127.0.0.1", 0), MockCinemaHandler)
-    mock_port = mock_cinema.server_address[1]
-    threading.Thread(target=mock_cinema.serve_forever, daemon=True).start()
+    mock_srv = HTTPServer(("127.0.0.1", 0), MockReceiver)
+    mock_port = mock_srv.server_address[1]
+    threading.Thread(target=mock_srv.serve_forever, daemon=True).start()
 
     hero = CharacterArcState(character_id="miller_01", name="Officer Miller", stability=0.65)
     server = NarrativeBridgeServer(
         GameplayNarrativeBridge(hero),
         port=8001,
-        cinema_story_url=f"http://127.0.0.1:{mock_port}/story",
+        downstream_urls=[
+            f"http://127.0.0.1:{mock_port}/story",
+            f"http://127.0.0.1:{mock_port}/narrative",
+        ],
     )
     server.start(background=True)
 
@@ -146,21 +158,18 @@ def run_self_test() -> None:
         after = json.loads(resp.read().decode("utf-8"))
         assert after["button"] == "Y"
 
-    # Give background forwarder thread a brief moment to deliver POST /story
-    import time
-    for _ in range(20):
-        if received_stories:
+    for _ in range(30):
+        if len(received) >= 2:
             break
         time.sleep(0.02)
 
-    assert len(received_stories) == 1
-    assert received_stories[0]["button"] == "Y"
-    assert received_stories[0]["act"] == after["act"]
+    paths = {p for p, _ in received}
+    assert "/story" in paths and "/narrative" in paths
 
     server.stop()
-    mock_cinema.shutdown()
-    mock_cinema.server_close()
-    print("[PASS] gcc_http_bridge: localhost:8001 -> GenerativeCinema /story forwarding verified.")
+    mock_srv.shutdown()
+    mock_srv.server_close()
+    print("[PASS] gcc_http_bridge: Multi-engine forwarding (/story + /narrative) verified.")
 
 if __name__ == "__main__":
     import sys

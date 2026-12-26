@@ -13,8 +13,12 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Run Narrative Bridge, HTTP Server & Gamepad Tests
+      - name: Run Narrative Bridge, Multi-Engine HTTP Server & Gamepad Tests
         run: |
           python3 test_narrative_bridge.py
           python3 gcc_http_bridge.py --self-test
           python3 play_generative_game.py --demo
+      - name: Build & Verify C++20 BriansGameEngine Bridge
+        run: |
+          g++ -std=c++20 -O2 -pthread -Ibrians_engine_client brians_engine_client/brians_engine_bridge_test.cpp -o /tmp/brians_engine_bridge_test
+          /tmp/brians_engine_bridge_test

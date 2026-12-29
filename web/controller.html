@@ -7,15 +7,22 @@
 <style>
   * { box-sizing: border-box; user-select: none; -webkit-user-select: none; touch-action: none; }
   body { margin: 0; background: #0d1117; color: #f0f6fc; font-family: -apple-system, BlinkMacSystemFont, sans-serif; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
-  #hud { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; background: #161b22; border-bottom: 1px solid #30363d; font-size: 13px; }
+  #hud { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; background: #161b22; border-bottom: 1px solid #30363d; font-size: 13px; z-index: 10; }
   .badge { padding: 3px 8px; border-radius: 12px; font-weight: 700; background: #238636; }
   .badge.off { background: #da3633; }
-  #pad { flex: 1; display: flex; justify-content: space-between; align-items: center; padding: 16px 28px; }
-  .dpad { display: grid; grid-template-columns: repeat(3, 64px); grid-template-rows: repeat(3, 64px); gap: 6px; }
-  .btn { background: #21262d; border: 2px solid #30363d; border-radius: 14px; color: #fff; font-weight: 700; font-size: 16px; display: flex; align-items: center; justify-content: center; }
-  .btn:active, .btn.active { background: #1f6feb; border-color: #58a6ff; transform: scale(0.95); }
-  .actions { display: grid; grid-template-columns: repeat(2, 84px); gap: 14px; }
-  .act-btn { height: 84px; border-radius: 50%; font-size: 14px; }
+  #comboBanner { position: fixed; top: 52px; left: 50%; transform: translateX(-50%); background: rgba(137, 87, 229, 0.9); color: #fff; padding: 4px 14px; border-radius: 16px; font-weight: 800; font-size: 13px; letter-spacing: 0.6px; opacity: 0; transition: opacity 0.15s ease; pointer-events: none; z-index: 20; }
+  #comboBanner.show { opacity: 1; }
+  #pad { flex: 1; display: flex; position: relative; }
+  #stickZone { flex: 1; position: relative; border-right: 1px dashed rgba(255,255,255,0.08); display: flex; align-items: center; justify-content: center; }
+  #stickHint { color: rgba(240, 246, 252, 0.25); font-size: 13px; font-weight: 600; pointer-events: none; }
+  #stickBase { position: absolute; width: 130px; height: 130px; border-radius: 50%; background: rgba(31, 111, 235, 0.14); border: 2px solid rgba(88, 166, 255, 0.45); display: none; transform: translate(-50%, -50%); pointer-events: none; }
+  #stickKnob { position: absolute; width: 54px; height: 54px; border-radius: 50%; background: radial-gradient(circle at 30% 30%, #79c0ff, #1f6feb); box-shadow: 0 4px 16px rgba(31, 111, 235, 0.65); left: 50%; top: 50%; transform: translate(-50%, -50%); }
+  #actionZone { flex: 1; display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .actions { display: grid; grid-template-columns: repeat(2, 88px); gap: 16px; }
+  .btn { border: 2px solid #30363d; color: #fff; font-weight: 800; display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: pointer; }
+  .btn:active { transform: scale(0.93); }
+  .act-btn { height: 88px; border-radius: 50%; font-size: 14px; }
+  .sub-lbl { font-size: 10px; font-weight: 600; opacity: 0.8; margin-top: 2px; }
   .strike { background: #8957e5; border-color: #a371f7; }
   .axiom { background: #da3633; border-color: #f85149; }
   .discover { background: #238636; border-color: #3fb950; }
@@ -28,19 +35,23 @@
   <div id="metrics">Tension: 25% | Stability: 85% | Λ: 0.35</div>
   <div id="roleLabel">Role: PROTAGONIST</div>
 </div>
+<div id="comboBanner">COMBO x2!</div>
+
 <div id="pad">
-  <div class="dpad">
-    <div></div><div class="btn" data-dx="0" data-dz="-1">▲</div><div></div>
-    <div class="btn" data-dx="-1" data-dz="0">◀</div><div></div><div class="btn" data-dx="1" data-dz="0">▶</div>
-    <div></div><div class="btn" data-dx="0" data-dz="1">▼</div><div></div>
+  <div id="stickZone">
+    <div id="stickHint">TOUCH & DRAG TO MOVE</div>
+    <div id="stickBase"><div id="stickKnob"></div></div>
   </div>
-  <div class="actions">
-    <button class="btn act-btn strike" onclick="sendAction('STRIKE', 0.45)">STRIKE</button>
-    <button class="btn act-btn axiom" onclick="sendAction('AXIOM_BREAK', 0.60)">AXIOM</button>
-    <button class="btn act-btn discover" onclick="sendAction('DISCOVER', 0.25)">SCAN</button>
-    <button class="btn act-btn role" onclick="toggleRole()">ROLE</button>
+  <div id="actionZone">
+    <div class="actions">
+      <button class="btn act-btn strike" onclick="triggerComboStrike()">STRIKE<span class="sub-lbl">3x FINISHER</span></button>
+      <button class="btn act-btn axiom" onclick="triggerAxiomBreak()">AXIOM<span class="sub-lbl">+LAMBDA</span></button>
+      <button class="btn act-btn discover" onclick="sendAction('DISCOVER', 0.25, [15])">SCAN<span class="sub-lbl">-TENSION</span></button>
+      <button class="btn act-btn role" onclick="toggleRole()">ROLE<span class="sub-lbl">SWITCH</span></button>
+    </div>
   </div>
 </div>
+
 <script>
 let targetRole = "protagonist";
 const proto = location.protocol === "https:" ? "wss:" : "ws:";
@@ -65,27 +76,131 @@ ws.onmessage = (ev) => {
 
 function sendInput(dx, dz, action, magnitude = 0.2) {
   if (ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ move_x: dx, move_z: dz, action, target_role: targetRole, magnitude }));
+    ws.send(JSON.stringify({
+      move_x: Number(dx.toFixed(3)),
+      move_z: Number(dz.toFixed(3)),
+      action,
+      target_role: targetRole,
+      magnitude
+    }));
   }
 }
 
-function sendAction(action, mag) {
-  if (navigator.vibrate) navigator.vibrate(25);
-  sendInput(0, 0, action, mag);
+function vibrate(pattern) {
+  if (navigator.vibrate) navigator.vibrate(pattern);
+}
+
+// --- Haptic Combo Chain System ---
+let comboCount = 0;
+let lastStrikeMs = 0;
+let comboBannerTimer = null;
+
+function showComboBanner(text, color) {
+  const banner = document.getElementById("comboBanner");
+  banner.textContent = text;
+  banner.style.background = color;
+  banner.classList.add("show");
+  clearTimeout(comboBannerTimer);
+  comboBannerTimer = setTimeout(() => banner.classList.remove("show"), 1100);
+}
+
+function triggerComboStrike() {
+  const now = performance.now();
+  comboCount = (now - lastStrikeMs <= 1200) ? (comboCount + 1) : 1;
+  lastStrikeMs = now;
+
+  if (comboCount >= 3) {
+    // 3-Hit Haptic Finisher
+    vibrate([35, 30, 55, 30, 95]);
+    showComboBanner("3-HIT FINISHER! (0.90 MAG)", "rgba(218, 54, 51, 0.92)");
+    sendInput(stickVec.x, stickVec.z, "STRIKE", 0.90);
+    comboCount = 0;
+  } else if (comboCount === 2) {
+    vibrate([25, 25, 45]);
+    showComboBanner("COMBO x2! (0.55 MAG)", "rgba(137, 87, 229, 0.92)");
+    sendInput(stickVec.x, stickVec.z, "STRIKE", 0.55);
+  } else {
+    vibrate([25]);
+    showComboBanner("STRIKE x1 (0.35 MAG)", "rgba(31, 111, 235, 0.88)");
+    sendInput(stickVec.x, stickVec.z, "STRIKE", 0.35);
+  }
+}
+
+function triggerAxiomBreak() {
+  vibrate([60, 40, 80]);
+  showComboBanner("WORLD AXIOM OVERRIDE!", "rgba(218, 54, 51, 0.95)");
+  sendInput(stickVec.x, stickVec.z, "AXIOM_BREAK", 0.65);
+}
+
+function sendAction(action, mag, vibPattern) {
+  vibrate(vibPattern);
+  sendInput(stickVec.x, stickVec.z, action, mag);
 }
 
 function toggleRole() {
+  vibrate([20]);
   targetRole = (targetRole === "protagonist") ? "antagonist" : "protagonist";
   document.getElementById("roleLabel").textContent = `Role: ${targetRole.toUpperCase()}`;
 }
 
-document.querySelectorAll(".dpad .btn").forEach(btn => {
-  const dx = parseFloat(btn.dataset.dx);
-  const dz = parseFloat(btn.dataset.dz);
-  btn.addEventListener("pointerdown", e => { e.preventDefault(); btn.classList.add("active"); sendInput(dx, dz, "MOVE", 0.1); });
-  btn.addEventListener("pointerup", e => { e.preventDefault(); btn.classList.remove("active"); });
-  btn.addEventListener("pointerleave", () => btn.classList.remove("active"));
+// --- Floating Virtual Analog Thumbstick ---
+const stickZone = document.getElementById("stickZone");
+const stickBase = document.getElementById("stickBase");
+const stickKnob = document.getElementById("stickKnob");
+const maxRadius = 48;
+let activePointerId = null;
+let originX = 0, originY = 0;
+let stickVec = { x: 0, z: 0 };
+
+stickZone.addEventListener("pointerdown", (e) => {
+  if (activePointerId !== null) return;
+  activePointerId = e.pointerId;
+  stickZone.setPointerCapture(e.pointerId);
+  const rect = stickZone.getBoundingClientRect();
+  originX = e.clientX - rect.left;
+  originY = e.clientY - rect.top;
+
+  stickBase.style.left = `${originX}px`;
+  stickBase.style.top = `${originY}px`;
+  stickBase.style.display = "block";
+  stickKnob.style.transform = "translate(-50%, -50%)";
+  vibrate([12]);
 });
+
+stickZone.addEventListener("pointermove", (e) => {
+  if (e.pointerId !== activePointerId) return;
+  const rect = stickZone.getBoundingClientRect();
+  const dx = (e.clientX - rect.left) - originX;
+  const dy = (e.clientY - rect.top) - originY;
+  const dist = Math.hypot(dx, dy);
+  const clamped = Math.min(dist, maxRadius);
+  const angle = Math.atan2(dy, dx);
+
+  const knobX = Math.cos(angle) * clamped;
+  const knobY = Math.sin(angle) * clamped;
+  stickKnob.style.transform = `translate(calc(-50% + ${knobX}px), calc(-50% + ${knobY}px))`;
+
+  stickVec.x = knobX / maxRadius;
+  stickVec.z = knobY / maxRadius;
+});
+
+function releaseStick(e) {
+  if (e.pointerId !== activePointerId) return;
+  activePointerId = null;
+  stickBase.style.display = "none";
+  stickVec = { x: 0, z: 0 };
+  sendInput(0, 0, "MOVE", 0.0);
+}
+
+stickZone.addEventListener("pointerup", releaseStick);
+stickZone.addEventListener("pointercancel", releaseStick);
+
+// Stream analog movement at ~25Hz while thumbstick is deflected
+setInterval(() => {
+  if (activePointerId !== null && (Math.abs(stickVec.x) > 0.08 || Math.abs(stickVec.z) > 0.08)) {
+    sendInput(stickVec.x, stickVec.z, "MOVE", 0.1);
+  }
+}, 40);
 </script>
 </body>
 </html>

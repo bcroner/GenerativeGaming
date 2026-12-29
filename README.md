@@ -1,40 +1,121 @@
 # GenerativeGaming
 
-**Dynamic Gameplay-to-Narrative Engine Combining Big Arc Character Development and Three-Act Plot Progression**
-
-`GenerativeGaming` connects real-time controller and keyboard inputs directly into deterministic narrative formulas—updating character stability (**Big Arc**) and story tension (**Three-Act Structure**) on the fly while streaming live environment render parameters over HTTP (`localhost:8001`) to Unity 6 and [GenerativeCinematicContinuity (GCC)](https://github.com).
+**GenerativeGaming** is an open-source, real-time **AI-driven gameplay & interactive narrative bridge** designed to connect live 3D gameplay loops (**`BriansGameEngine`**), dynamic cinematic generation (**`GenerativeCinema` / GCC**), mobile WebSocket virtual controllers, and low-latency living-room TV streaming receivers (**Fire TV / vSeeBox / BriansSoftwareTVOS**).
 
 ---
 
-## Repository Architecture
+## System Architecture
 
-* **`gameplay_narrative_bridge.py`:** Core state engine mapping controller inputs (`A`, `B`, `X`, `Y`) into character stability (`Trauma` vs. `Redemption` multipliers) and Three-Act tension thresholds (`Act I < 0.40`, `Act II >= 0.40`, `Act III >= 0.80`).
-* **`gamepad_controller.py`:** Polls USB/Bluetooth gamepads via `pygame`/SDL2 when installed, with automatic keyboard fallback (`A`/`B`/`X`/`Y`).
-* **`gcc_http_bridge.py`:** Zero-dependency local REST server (`http://127.0.0`) exposing live narrative telemetry and `render_parameters` (`fog_density`, `audio_lowpass_hz`).
-* **`play_generative_game.py`:** Unified CLI runner combining live controller polling with the `localhost:8001` Unity bridge.
-* **`unity_client/GccNetworkBridge.cs`:** Drop-in Unity 6 `MonoBehaviour` polling `http://127.0.0` to modulate scene fog and audio low-pass filters in real time.
+```mermaid
+flowchart TB
+    subgraph Client["📱 Mobile & Living-Room Clients (LAN)"]
+        Phone["Phone Touch Gamepad<br/>GET /controller + WS /ws/controller"]
+        TV["Smart TV / Fire TV / vSeeBox<br/>GET /tv (Low-Latency HLS + Live HUD)"]
+    end
 
----
+    subgraph GG["🎮 GenerativeGaming Bridge (FastAPI — Port 8081)"]
+        WSHub["WebSocket Controller & Telemetry Hub<br/>(/ws/controller)"]
+        EventAPI["Gameplay Event Ingestion<br/>(POST /gaming/event & GET /gaming/state)"]
+        ArcEval["Three-Act Tension & Big Arc Stability Evaluator<br/>(Act I–III, Tension, Stability, Lambda Λ)"]
+    end
 
-## Quick Start
+    subgraph BGE["🖥️ BriansGameEngine (C++20 / EnTT ECS)"]
+        BridgeCpp["GenerativeGamingBridge.hpp<br/>(Lock-Free Async Event Queue)"]
+        NpcECS["CinemaNpcEcsSystem.hpp<br/>(Combat Hits, SuppressiveFire, Axiom Checks)"]
+        ImGuiPanel["GenerativeGamingPanel.hpp<br/>(Live Telemetry & LAN URLs)"]
+    end
 
-```bash
-# 1. Run automated unit tests & HTTP bridge verification
-python3 test_narrative_bridge.py
-python3 play_generative_game.py --demo
+    subgraph GCC["🎬 GenerativeCinema / GCC (Port 8080)"]
+        CinemaAPI["cinema_server.py<br/>(POST /narrative/regenerate & POST /gcc/input)"]
+        Permuter["Big Arch Permuter & World Axioms<br/>(288 Permutations + OCEAN NPC Drivers)"]
+        HLS["RollingHlsBroadcaster<br/>(/hls/stream.m3u8)"]
+    end
 
-# 2. Launch live interactive gamepad / keyboard session + localhost:8001 bridge
-python3 play_generative_game.py
+    Phone -- "D-Pad, STRIKE, AXIOM, SCAN" --> WSHub
+    WSHub -- "Live Act / Tension / Λ Broadcast" --> Phone
+    WSHub -- "Live HUD Telemetry" --> TV
+    WSHub --> EventAPI
+    WSHub -- "POST /gcc/input" --> CinemaAPI
+
+    NpcECS -- "EmitEvent()" --> BridgeCpp
+    BridgeCpp -- "POST /gaming/event" --> EventAPI
+    EventAPI --> ArcEval
+    EventAPI -- "GET /gaming/state" --> ImGuiPanel
+
+    ArcEval -- "POST /narrative/regenerate" --> CinemaAPI
+    CinemaAPI --> Permuter
+    Permuter --> HLS
+    HLS -- "Live Video Stream" --> TV
 ```
 
-### Unity 6 Integration
+---
 
-1. Copy `unity_client/GccNetworkBridge.cs` into your Unity 6 project's `Assets/Scripts/` folder.
-2. Attach `GccNetworkBridge` to a persistent scene GameObject (optionally assigning an `AudioLowPassFilter`).
-3. Start `python3 play_generative_game.py` and press **Play** in Unity 6 to drive scene atmosphere from your controller inputs.
+## Key Features
+
+- **Real-Time Narrative State Engine (`gameplay_bridge_server.py`):** Evaluates live combat hits, world discoveries, and **World Axiom** violations to compute **Three-Act Progression (`Act 1 -> 2 -> 3`)**, **Tension**, **Big Arc Stability**, and **Lambda (Λ) Chaos**.
+- **Zero-Frame-Drop C++20 Engine Bridge (`BriansGameEngine`):** Asynchronous worker-thread HTTP emitter (`GenerativeGamingBridge.hpp`) hooked directly into `CinemaNpcEcsSystem.hpp` (`ExecuteLethalStrike`, throttled `SuppressiveFire`, `EARLY_DECAPITATION`, and `/gcc/input` remote strikes) alongside a dockable Dear ImGui telemetry panel (`GenerativeGamingPanel.hpp`).
+- **Zero-Install Mobile Virtual Gamepad (`/controller`):** Responsive multi-touch D-Pad and action buttons (`STRIKE`, `AXIOM`, `SCAN`, `ROLE`) communicating over bidirectional WebSockets (`/ws/controller`) with haptic feedback and live HUD updates.
+- **Low-Latency Living-Room TV Receiver (`/tv`):** Browser-based `hls.js` live stream player tuned for low-latency playback (`:8080/hls/stream.m3u8`) overlaid with real-time WebSocket narrative telemetry.
+- **One-Command Full-Stack Orchestration (`launch_full_stack.sh`):** Boots `GenerativeCinema` (`:8080`), `GenerativeGaming` (`:8081`), and `BriansGameEditor` together with automatic port cleanup.
 
 ---
+
+## Project Structure
+
+```text
+GenerativeGaming/
+├── gameplay_bridge_server.py      # FastAPI + WebSockets bridge server (Port 8081)
+├── gameplay_narrative_bridge.py   # Core narrative mapping & CLI prototype hooks
+├── launch_full_stack.sh           # Full-stack launcher (GCC :8080 + GG :8081 + BGE)
+├── web/
+│   ├── controller.html            # Touch-optimized WebSocket virtual gamepad
+│   └── tv_receiver.html           # Low-latency HLS video + live narrative HUD
+└── README.md
+```
+
+---
+
+## Quick Start (macOS / Linux)
+
+### 1. Setup Virtual Environment & Dependencies
+```bash
+git clone https://github.com
+cd GenerativeGaming
+python3 -m venv .venv
+source .venv/bin/activate
+pip install fastapi uvicorn requests pydantic websockets
+```
+
+### 2. Launch the Full Stack (`GCC` + `GenerativeGaming` + `BriansGameEngine`)
+Ensure [`bcroner/GenerativeCinema`](https://github.com) and [`bcroner/BriansGameEngine`](https://github.com) are cloned alongside `GenerativeGaming`, then run:
+```bash
+./launch_full_stack.sh
+```
+
+### 3. Connect Mobile Controller & TV Receiver on Wi-Fi
+Once running, open the LAN URLs displayed in `BriansGameEditor`'s **GenerativeGaming Telemetry** panel (or check your Mac's local IP via `ipconfig getifaddr en0`):
+- **Phone Virtual Gamepad:** `http://<YOUR_LAN_IP>:8081/controller`
+- **Living-Room TV Stream:** `http://<YOUR_LAN_IP>:8081/tv`
+
+---
+
+## HTTP & WebSocket API Reference (`Port 8081`)
+
+| Endpoint | Method / Protocol | Description |
+| :--- | :--- | :--- |
+| `/gaming/event` | `POST` (JSON) | Ingests gameplay events (`COMBAT_HIT`, `AXIOM_VIOLATION`, `DISCOVERY`) and triggers GCC regeneration on narrative thresholds. |
+| `/gaming/state` | `GET` (JSON) | Returns current `act`, `tension`, `big_arc_stability`, `lambda`, `protagonist_hp`, and `antagonist_hp`. |
+| `/controller` | `GET` (HTML) | Serves the mobile touch virtual gamepad web interface. |
+| `/tv` | `GET` (HTML) | Serves the low-latency HLS TV receiver with real-time HUD overlay. |
+| `/ws/controller` | `WebSocket` | Bidirectional stream for low-latency controller input forwarding (`/gcc/input`) and live telemetry broadcast. |
+
+---
+
+## Ecosystem Repositories
+
+- **3D Engine & Editor IDE:** [`bcroner/BriansGameEngine`](https://github.com)
+- **Generative Cinematic Continuity (GCC):** [`bcroner/GenerativeCinema`](https://github.com)
 
 ## License
 
-Licensed under the **AGPL-3.0 License** — see `LICENSE` for details.
+Licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** unless otherwise noted.

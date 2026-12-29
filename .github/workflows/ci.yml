@@ -1,24 +1,37 @@
 name: GenerativeGaming CI
+
 on:
   push:
     branches: [ main ]
   pull_request:
     branches: [ main ]
+
 jobs:
-  verify-narrative-engine:
-    runs-on: ubuntu-latest
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python-version: ["3.11", "3.12"]
+
     steps:
-      - uses: actions/checkout@v5
-      - name: Set up Python
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
-      - name: Run Narrative Bridge, Multi-Engine HTTP Server & Gamepad Tests
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
         run: |
-          python3 test_narrative_bridge.py
-          python3 gcc_http_bridge.py --self-test
-          python3 play_generative_game.py --demo
-      - name: Build & Verify C++20 BriansGameEngine Bridge
+          python -m pip install --upgrade pip
+          pip install fastapi uvicorn requests pydantic websockets pytest httpx
+
+      - name: Syntax check Python modules
         run: |
-          g++ -std=c++20 -O2 -pthread -Ibrians_engine_client brians_engine_client/brians_engine_bridge_test.cpp -o /tmp/brians_engine_bridge_test
-          /tmp/brians_engine_bridge_test
+          python -m py_compile gameplay_bridge_server.py
+
+      - name: Run FastAPI & WebSocket test suite
+        run: |
+          pytest -v tests/test_bridge_server.py

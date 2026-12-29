@@ -1,3 +1,4 @@
+from llm_narrative_director import generate_narrative_beat
 import time
 import json
 import threading
@@ -197,6 +198,31 @@ async def websocket_controller(ws: WebSocket):
             await broadcast_state()
     except WebSocketDisconnect:
         connected_clients.discard(ws)
+
+
+class NarrativeChoiceRequest(BaseModel):
+    choice_label: str
+    event_type: str = "DISCOVERY"
+    actor_role: str = "protagonist"
+    magnitude: float = 0.25
+
+@app.post("/gaming/choice")
+async def submit_narrative_choice(req: NarrativeChoiceRequest):
+    opp_role = "antagonist" if req.actor_role == "protagonist" else "protagonist"
+    res = process_event_sync(GameplayEvent(
+        event_type=req.event_type,
+        actor_role=req.actor_role,
+        target_role=opp_role if req.event_type == "COMBAT_HIT" else "world",
+        magnitude=req.magnitude,
+        world_axiom_id=f"CHOICE:{req.choice_label[:24]}"
+    ))
+    beat_data = generate_narrative_beat(res, req.event_type, req.choice_label)
+    await broadcast_state()
+    return {**res, **beat_data}
+
+@app.get("/gaming/beat")
+def get_current_narrative_beat():
+    return generate_narrative_beat(state.snapshot(), "STATUS_CHECK")
 
 if __name__ == "__main__":
     import uvicorn

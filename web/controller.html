@@ -202,5 +202,29 @@ setInterval(() => {
   }
 }, 40);
 </script>
+
+<button id="qrBtn" onclick="toggleQrModal()" style="position:fixed;bottom:14px;left:50%;transform:translateX(-50%);background:#21262d;color:#58a6ff;border:1px solid #30363d;border-radius:14px;padding:6px 14px;font-weight:700;font-size:12px;z-index:30;cursor:pointer;">📱 QR INVITE</button>
+<div id="qrModal" onclick="toggleQrModal()" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.82);z-index:50;align-items:center;justify-content:center;flex-direction:column;text-align:center;padding:20px;">
+  <div style="background:#161b22;border:1px solid #30363d;padding:22px;border-radius:18px;max-width:320px;">
+    <h3 style="margin:0 0 10px 0;font-size:16px;color:#f0f6fc;">Scan to Join Session</h3>
+    <img id="qrImg" alt="Session QR Code" style="width:210px;height:210px;border-radius:10px;background:#fff;padding:8px;" />
+    <p id="qrUrlText" style="font-size:12px;color:#8b949e;word-break:break-all;margin:10px 0 0 0;"></p>
+  </div>
+</div>
+<script>
+function toggleQrModal() {
+  const modal = document.getElementById("qrModal");
+  const isOpen = modal.style.display === "flex";
+  if (!isOpen) {
+    const url = location.href;
+    document.getElementById("qrUrlText").textContent = url;
+    document.getElementById("qrImg").src = "https://qrserver.com" + encodeURIComponent(url);
+    modal.style.display = "flex";
+  } else {
+    modal.style.display = "none";
+  }
+}
+</script>
+
 </body>
 </html>

@@ -92,3 +92,16 @@ def test_websocket_virtual_controller():
         strike_ack = ws.receive_json()
         assert strike_ack["antagonist_hp"] == 10.0
         assert strike_ack["act"] == 3
+
+
+def test_narrative_choice_and_beat():
+    r = client.post("/gaming/choice", json={
+        "choice_label": "Override World Axiom",
+        "event_type": "AXIOM_VIOLATION",
+        "actor_role": "protagonist",
+        "magnitude": 0.55
+    })
+    assert r.status_code == 200
+    data = r.json()
+    assert "scene_beat" in data
+    assert len(data["choices"]) == 3

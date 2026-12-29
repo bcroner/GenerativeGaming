@@ -1,62 +1,102 @@
 import time
+import json
 import threading
 import requests
-from fastapi import FastAPI
+from pathlib import Path
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, Set
 
-app = FastAPI(title="GenerativeGaming Narrative Bridge")
+app = FastAPI(title="GenerativeGaming Narrative & Streaming Bridge")
 
 GCC_BASE_URL = "http://127.0.0.1:8080"
+WEB_DIR = Path(__file__).parent / "web"
 
 class GameplayState:
     def __init__(self):
         self.lock = threading.Lock()
         self.act: int = 1
-        self.tension: float = 0.25           # [0.0, 1.0]
-        self.big_arc_stability: float = 0.85 # [0.0, 1.0]
-        self.lambda_chaos: float = 0.35      # Lambda (Λ) parameter for GCC
+        self.tension: float = 0.25
+        self.big_arc_stability: float = 0.85
+        self.lambda_chaos: float = 0.35
         self.protagonist_hp: float = 100.0
         self.antagonist_hp: float = 100.0
         self.event_count: int = 0
+        self.input_seq: int = 0
         self.last_regen_time: float = 0.0
 
+    def snapshot(self) -> Dict[str, Any]:
+        with self.lock:
+            return {
+                "act": self.act,
+                "tension": round(self.tension, 3),
+                "big_arc_stability": round(self.big_arc_stability, 3),
+                "lambda": round(self.lambda_chaos, 3),
+                "protagonist_hp": round(self.protagonist_hp, 1),
+                "antagonist_hp": round(self.antagonist_hp, 1),
+            }
+
 state = GameplayState()
+connected_clients: Set[WebSocket] = set()
 
 class GameplayEvent(BaseModel):
-    event_type: str                  # e.g., "COMBAT_HIT", "DISCOVERY", "AXIOM_VIOLATION", "VICTORY"
-    actor_role: str                  # "protagonist" | "antagonist" | "world"
+    event_type: str
+    actor_role: str
     target_role: Optional[str] = None
-    magnitude: float = 0.1           # Normalized impact [0.0 - 1.0]
+    magnitude: float = 0.1
     world_axiom_id: Optional[str] = None
     metadata: Dict[str, Any] = {}
 
 def push_to_gcc(reason: str):
-    """Forwards updated narrative parameters to GenerativeCinema (port 8080)."""
+    snap = state.snapshot()
+    payload = {
+        **snap,
+        "trigger_reason": reason,
+        "protagonist_survives": snap["protagonist_hp"] > 0.0
+    }
     with state.lock:
-        payload = {
-            "act": state.act,
-            "tension": round(state.tension, 3),
-            "big_arc_stability": round(state.big_arc_stability, 3),
-            "lambda": round(state.lambda_chaos, 3),
-            "trigger_reason": reason,
-            "protagonist_survives": state.protagonist_hp > 0.0
-        }
         state.last_regen_time = time.time()
-
     try:
         requests.post(f"{GCC_BASE_URL}/narrative/regenerate", json=payload, timeout=1.5)
-    except requests.RequestException as e:
-        print(f"[GenerativeGamingBridge] GCC sync warning: {e}")
+    except requests.RequestException:
+        pass
 
-@app.post("/gaming/event")
-def ingest_gameplay_event(event: GameplayEvent):
+def forward_gcc_controller_input(move_x: float, move_z: float, action: str, target_role: str):
+    with state.lock:
+        state.input_seq += 1
+        seq = state.input_seq
+    payload = {
+        "seq": seq,
+        "move_x": move_x,
+        "move_z": move_z,
+        "action": action,
+        "target_role": target_role
+    }
+    try:
+        requests.post(f"{GCC_BASE_URL}/gcc/input", json=payload, timeout=0.5)
+    except requests.RequestException:
+        pass
+
+async def broadcast_state():
+    if not connected_clients:
+        return
+    msg = json.dumps(state.snapshot())
+    stale = []
+    for ws in list(connected_clients):
+        try:
+            await ws.send_text(msg)
+        except Exception:
+            stale.append(ws)
+    for ws in stale:
+        connected_clients.discard(ws)
+
+def process_event_sync(event: GameplayEvent) -> Dict[str, Any]:
     trigger_gcc = False
     reason = event.event_type
 
     with state.lock:
         state.event_count += 1
-
         if event.event_type == "COMBAT_HIT":
             state.tension = min(1.0, state.tension + event.magnitude * 0.15)
             if event.target_role == "protagonist":
@@ -64,12 +104,10 @@ def ingest_gameplay_event(event: GameplayEvent):
                 state.big_arc_stability = max(0.0, state.big_arc_stability - event.magnitude * 0.1)
             elif event.target_role == "antagonist":
                 state.antagonist_hp = max(0.0, state.antagonist_hp - event.magnitude * 100.0)
-
         elif event.event_type == "AXIOM_VIOLATION":
             state.big_arc_stability = max(0.0, state.big_arc_stability - event.magnitude * 0.25)
             state.lambda_chaos = min(1.0, state.lambda_chaos + event.magnitude * 0.30)
             trigger_gcc = True
-
         elif event.event_type == "DISCOVERY":
             state.tension = max(0.05, state.tension - 0.05)
             state.big_arc_stability = min(1.0, state.big_arc_stability + 0.05)
@@ -87,31 +125,79 @@ def ingest_gameplay_event(event: GameplayEvent):
         if not trigger_gcc and (time.time() - state.last_regen_time > 3.0) and event.magnitude >= 0.35:
             trigger_gcc = True
 
-        snapshot = {
-            "act": state.act,
-            "tension": round(state.tension, 3),
-            "big_arc_stability": round(state.big_arc_stability, 3),
-            "lambda": round(state.lambda_chaos, 3),
-            "gcc_triggered": trigger_gcc
-        }
-
     if trigger_gcc:
         threading.Thread(target=push_to_gcc, args=(reason,), daemon=True).start()
 
-    return snapshot
+    return {**state.snapshot(), "gcc_triggered": trigger_gcc}
+
+@app.post("/gaming/event")
+async def ingest_gameplay_event(event: GameplayEvent):
+    res = process_event_sync(event)
+    await broadcast_state()
+    return res
 
 @app.get("/gaming/state")
 def get_gaming_state():
-    with state.lock:
-        return {
-            "act": state.act,
-            "tension": state.tension,
-            "big_arc_stability": state.big_arc_stability,
-            "lambda": state.lambda_chaos,
-            "protagonist_hp": state.protagonist_hp,
-            "antagonist_hp": state.antagonist_hp
-        }
+    return state.snapshot()
+
+@app.get("/controller", response_class=HTMLResponse)
+def serve_virtual_controller():
+    return (WEB_DIR / "controller.html").read_text(encoding="utf-8")
+
+@app.get("/tv", response_class=HTMLResponse)
+def serve_tv_receiver():
+    return (WEB_DIR / "tv_receiver.html").read_text(encoding="utf-8")
+
+@app.websocket("/ws/controller")
+async def websocket_controller(ws: WebSocket):
+    await ws.accept()
+    connected_clients.add(ws)
+    await ws.send_text(json.dumps(state.snapshot()))
+    try:
+        while True:
+            raw = await ws.receive_text()
+            data = json.loads(raw)
+            move_x = float(data.get("move_x", 0.0))
+            move_z = float(data.get("move_z", 0.0))
+            action = str(data.get("action", "MOVE"))
+            target_role = str(data.get("target_role", "protagonist"))
+            magnitude = float(data.get("magnitude", 0.2))
+
+            threading.Thread(
+                target=forward_gcc_controller_input,
+                args=(move_x, move_z, action, target_role),
+                daemon=True
+            ).start()
+
+            opp_role = "antagonist" if target_role == "protagonist" else "protagonist"
+            if action == "STRIKE":
+                process_event_sync(GameplayEvent(
+                    event_type="COMBAT_HIT",
+                    actor_role=target_role,
+                    target_role=opp_role,
+                    magnitude=magnitude,
+                    world_axiom_id="VIRTUAL_PAD_STRIKE"
+                ))
+            elif action == "AXIOM_BREAK":
+                process_event_sync(GameplayEvent(
+                    event_type="AXIOM_VIOLATION",
+                    actor_role=target_role,
+                    target_role="world",
+                    magnitude=magnitude,
+                    world_axiom_id="VIRTUAL_PAD_AXIOM_OVERRIDE"
+                ))
+            elif action == "DISCOVER":
+                process_event_sync(GameplayEvent(
+                    event_type="DISCOVERY",
+                    actor_role=target_role,
+                    target_role="world",
+                    magnitude=magnitude
+                ))
+
+            await broadcast_state()
+    except WebSocketDisconnect:
+        connected_clients.discard(ws)
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="127.0.0.1", port=8081)
+    uvicorn.run(app, host="0.0.0.0", port=8081)

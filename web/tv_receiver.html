@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>GenerativeGaming Live TV Stream</title>
+<script src="https://jsdelivr.net"></script>
+<style>
+  body { margin: 0; background: #000; color: #fff; font-family: -apple-system, BlinkMacSystemFont, sans-serif; overflow: hidden; }
+  video { width: 100vw; height: 100vh; object-fit: cover; }
+  #overlay { position: fixed; top: 24px; left: 32px; right: 32px; display: flex; justify-content: space-between; align-items: center; background: rgba(13,17,23,0.72); backdrop-filter: blur(8px); padding: 14px 24px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.15); }
+  .pill { font-size: 16px; font-weight: 700; letter-spacing: 0.5px; }
+</style>
+</head>
+<body>
+<div id="overlay">
+  <div class="pill" id="actPill">ACT 1 — GENERATIVE GAMING STREAM</div>
+  <div class="pill" id="statPill">Tension: 25% | Stability: 85% | Λ: 0.35</div>
+</div>
+<video id="video" autoplay muted playsinline controls></video>
+<script>
+const video = document.getElementById("video");
+const streamUrl = `http://${location.hostname}:8080/hls/stream.m3u8`;
+if (Hls.isSupported()) {
+  const hls = new Hls({ lowLatencyMode: true, liveSyncDurationCount: 2 });
+  hls.loadSource(streamUrl);
+  hls.attachMedia(video);
+} else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+  video.src = streamUrl;
+}
+
+const proto = location.protocol === "https:" ? "wss:" : "ws:";
+const ws = new WebSocket(`${proto}//${location.host}/ws/controller`);
+ws.onmessage = (ev) => {
+  const s = JSON.parse(ev.data);
+  document.getElementById("actPill").textContent = `ACT ${s.act} — GENERATIVE GAMING LIVE`;
+  document.getElementById("statPill").textContent =
+    `Tension: ${Math.round(s.tension*100)}% | Stability: ${Math.round(s.big_arc_stability*100)}% | Λ: ${s.lambda.toFixed(2)}`;
+};
+</script>
+</body>
+</html>

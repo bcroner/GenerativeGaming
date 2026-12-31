@@ -4,8 +4,12 @@ import json
 import threading
 import requests
 from pathlib import Path
+import os
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from fitness_games import build_router
 from pydantic import BaseModel
 from typing import Dict, Any, Optional, Set
 
@@ -13,6 +17,14 @@ app = FastAPI(title="GenerativeGaming Narrative & Streaming Bridge")
 
 GCC_BASE_URL = "http://127.0.0.1:8080"
 WEB_DIR = Path(__file__).parent / "web"
+
+# Lets a game page served from another port of this computer ask for exercise games.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=r"http://(localhost|127\.0\.0\.1)(:\d+)?",
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
+)
 
 class GameplayState:
     def __init__(self):
@@ -223,6 +235,13 @@ async def submit_narrative_choice(req: NarrativeChoiceRequest):
 @app.get("/gaming/beat")
 def get_current_narrative_beat():
     return generate_narrative_beat(state.snapshot(), "STATUS_CHECK")
+
+app.include_router(build_router(state, broadcast_state, push_to_gcc))
+
+# Plays the exercise games at /play when BriansSportsCenter is cloned beside this folder.
+SPORTS_GAME_DIR = Path(os.getenv("GG_SPORTS_GAME", Path(__file__).resolve().parent.parent / "BriansSportsCenter" / "game"))
+if (SPORTS_GAME_DIR / "index.html").is_file():
+    app.mount("/play", StaticFiles(directory=SPORTS_GAME_DIR, html=True), name="play")
 
 if __name__ == "__main__":
     import uvicorn

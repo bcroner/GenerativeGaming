@@ -111,6 +111,24 @@ Once running, open the LAN URLs displayed in `BriansGameEditor`'s **GenerativeGa
 
 ---
 
+## Exercise Games (`fitness_games.py`)
+
+One request makes a new game: a course that has not existed before, a mission, timed effort segments and story beats. Biking makes a road, rowing makes a waterway, and walking or jogging makes a track or trail.
+
+[`bcroner/BriansSportsCenter`](https://github.com/bcroner/BriansSportsCenter)'s `game/` folder plays them with a Bluetooth trainer, rower or treadmill. Clone it beside this repo, or set `GG_SPORTS_GAME` to its `game` folder. Then start the server and open `http://localhost:8081/play/` in Chrome or Edge **on the same computer** (Bluetooth does not work from another device over plain HTTP).
+
+| Endpoint | Method | Description |
+| :--- | :--- | :--- |
+| `/fitness/game` | `POST` | `{"sport": "bike" \| "row" \| "walk" \| "jog", "minutes": 5-90}`, with optional `seed` (the same seed gives the same game) and `last_effort` (makes the next one up to 8% easier or harder) |
+| `/fitness/game/{id}` | `GET` | A game made earlier in this run |
+| `/fitness/telemetry` | `POST` | Progress during play. Moves the shared act, tension and stability, so `/tv` follows the workout and act changes reach GenerativeCinema |
+
+- **Story by a language model (optional):** set `GG_LLM_URL` to an Ollama address such as `http://127.0.0.1:11434/api/generate`. The model only writes words. Courses and efforts never come from it.
+- **Effort limits:** every game warms up and cools down, efforts stay at or below 110% of one-hour power (92% of the player's own top speed on foot), and nobody is chased on a treadmill.
+- **Print a game:** `python fitness_games.py bike 20`
+
+---
+
 ## Ecosystem Repositories
 
 - **3D Engine & Editor IDE:** [`bcroner/BriansGameEngine`](https://github.com)

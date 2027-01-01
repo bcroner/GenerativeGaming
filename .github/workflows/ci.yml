@@ -30,8 +30,8 @@ jobs:
 
       - name: Syntax check Python modules
         run: |
-          python -m py_compile gameplay_bridge_server.py
+          python -m py_compile gameplay_bridge_server.py fitness_games.py
 
       - name: Run FastAPI & WebSocket test suite
         run: |
-          pytest -v tests/test_bridge_server.py
+          pytest -v tests
